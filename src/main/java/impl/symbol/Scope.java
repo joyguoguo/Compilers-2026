@@ -14,18 +14,16 @@ public class Scope {
         return Collections.unmodifiableCollection(symbols.values());
     }
 
-    // TODO: check only this scope; shadowing in child scopes is allowed.
     public boolean define(Symbol symbol) {
-        throw new UnsupportedOperationException("TODO: Scope.define");
+        return symbols.putIfAbsent(symbol.getName(), symbol) == null;
     }
 
-    // TODO: look up only in this scope.
     public Symbol resolveLocal(String name) {
-        throw new UnsupportedOperationException("TODO: Scope.resolveLocal");
+        return symbols.get(name);
     }
 
-    // TODO: search this scope, then parent scopes.
     public Symbol resolve(String name) {
-        throw new UnsupportedOperationException("TODO: Scope.resolve");
+        Symbol local = resolveLocal(name);
+        return local != null ? local : parent == null ? null : parent.resolve(name);
     }
 }

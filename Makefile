@@ -31,7 +31,7 @@ generate:
 compile: generate
 	@rm -rf $(CLASS_DIR)
 	@mkdir -p $(CLASS_DIR)
-	$(JAVAC) -encoding UTF-8 --release 17 -cp "$(ANTLR_JAR)" -d $(CLASS_DIR) $$(find src/main/java -name '*.java') $$(find $(GENERATED_DIR) -name '*.java')
+	$(JAVAC) -encoding UTF-8 --release 17 -cp "$(ANTLR_JAR)" -d $(CLASS_DIR) $$(find src/main/java -name '*.java' ! -path 'src/main/java/generated/*') $$(find $(GENERATED_DIR) -name '*.java')
 
 build: compile
 	@mkdir -p target
@@ -51,10 +51,10 @@ test-all: test test-hidden
 handin:
 	@mkdir -p target
 	@rm -f "$(HANDIN_FILE)"
-	zip -q "$(HANDIN_FILE)" $(STUDENT_FILES)
+	jar --create --no-manifest --file "$(HANDIN_FILE)" $(STUDENT_FILES)
 	@echo "Created $(HANDIN_FILE)"
 	@echo "Submission entries:"
-	@unzip -Z1 "$(HANDIN_FILE)"
+	@jar --list --file "$(HANDIN_FILE)"
 
 clean:
 	rm -rf target
