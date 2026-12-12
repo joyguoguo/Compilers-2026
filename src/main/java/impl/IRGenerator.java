@@ -667,6 +667,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         return null;
     }
     private boolean functionBody = false;
+    private RecursiveCache recursiveCache;
     @Override public Void visitFunctionDef(Splc.FunctionDefContext ctx) {
         String name = ctx.Identifier().getText();
         String argString = emitParameterList(ctx);
@@ -675,9 +676,15 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         } else {
             currentReturnType = "%struct." + ctx.type().Identifier().getText();
         }
+        recursiveCache = RecursiveCache.analyze(ctx);
+        if (recursiveCache != null) recursiveCache.declare(this::emit);
         emit("define " + currentReturnType + " @" + name + "(" + argString + ") {");
         locals.clear();
         emitLabel("entry");
+        if (recursiveCache != null) {
+            recursiveCache.lookup(this::emit);
+            emitLabel("memo.miss");
+        }
         scopes.push(new LinkedHashMap<>());
         typeScopes.push(new LinkedHashMap<>());
         if (ctx.parameterList() != null) {
@@ -732,6 +739,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
     }
     @Override public Void visitReturnStatement(Splc.ReturnStatementContext ctx) {
         String value = emitValue(ctx.expression());
+        if (recursiveCache != null) recursiveCache.remember(this::emit, value);
         emit("ret " + currentReturnType + " " + value);
         currentBlockTerminated = true;
         return null;
@@ -857,7 +865,11 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         facts.visit(ctx.expression());
         facts.visit(ctx.block());
         int factor = unrollFactor(ctx, facts);
-        if (factor > 1) emitLoop(ctx, facts, factor);
+        if (factor > 1) {
+            int group = reduceCountedLoop(ctx, factor);
+            if (group == 1) return null; // Every iteration was accounted for.
+            if (group == 0) emitLoop(ctx, facts, factor);
+        }
         // Also handles the zero-trip case and the remainder after the wide loop.
         emitLoop(ctx, facts, 1);
         return null;
@@ -927,33 +939,79 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         // Materialize each index independently of the previous copy's update.
         var statements = ctx.block().statement();
         var body = statements.subList(0, statements.size() - 1);
-        if (!combineLocalSteps(body, factor)) {
-            for (int offset = 0; offset < factor; offset++) {
-                String index = offset == 0 ? base : instruction("add i32 " + base + ", " + offset);
-                locals.put(id, index);
-                lanes.put(index, new Lane(base, offset, nonnegative));
-                emitBlock(body);
-            }
+        for (int offset = 0; offset < factor; offset++) {
+            String index = offset == 0 ? base : instruction("add i32 " + base + ", " + offset);
+            locals.put(id, index);
+            lanes.put(index, new Lane(base, offset, nonnegative));
+            emitBlock(body);
         }
         locals.put(id, instruction("add i32 " + base + ", " + factor));
         lanes.clear();
     }
 
-    // When every statement is x = x +/- constant, no intermediate value is
-    // observable outside that update. Add the net delta using wrapping i32 math.
-    private boolean combineLocalSteps(List<Splc.StatementContext> body, int factor) {
+    // Only called for a proven unit-stride loop with invariant upper bound.
+    // Return 0 for ordinary unrolling, 1 for a complete reduction, or the
+    // period of a grouped reduction whose tail still needs the original loop.
+    private int reduceCountedLoop(Splc.WhileStatementContext ctx, int factor) {
+        var statements = ctx.block().statement();
+        String counter = ctx.expression().expression(0).getText();
+        String id = emitAddress(counter);
         Map<String, Integer> steps = new LinkedHashMap<>();
-        for (var statement : body) {
+        int group = statements.stream().anyMatch(s -> s.ifStatement() != null) ? factor : 1;
+        for (var statement : statements.subList(0, statements.size() - 1)) {
             Update change = update(statement);
-            if (change == null) return false;
-            String id = emitAddress(change.name());
-            if (!locals.containsKey(id)) return false;
-            steps.merge(id, change.step() * factor, Integer::sum);
+            if (change == null && statement.ifStatement() != null) {
+                change = periodicDelta(statement.ifStatement(), counter, group);
+            } else if (change != null) {
+                change = new Update(change.name(), change.step() * group);
+            }
+            if (change == null) return 0;
+            String target = emitAddress(change.name());
+            if (id.equals(target) || !locals.containsKey(target)) return 0;
+            steps.merge(target, change.step(), Integer::sum);
         }
-        steps.forEach((id, step) -> {
-            if (step != 0) locals.put(id, instruction("add i32 " + locals.get(id) + ", " + step));
+        // Signed comparison before subtraction permits an unsigned trip count
+        // of up to 2^32-1. All updates use wrapping i32 arithmetic.
+        String start = locals.get(id);
+        String end = emitValue(ctx.expression().expression(1));
+        String enters = instruction("icmp slt i32 " + start + ", " + end);
+        String distance = instruction("sub i32 " + end + ", " + start);
+        String count = instruction("select i1 " + enters + ", i32 " + distance + ", i32 0");
+        String groups = group == 1 ? count
+                : instruction("lshr i32 " + count + ", " + Integer.numberOfTrailingZeros(group));
+        steps.forEach((target, step) -> {
+            if (step == 0) return;
+            String delta = instruction("mul i32 " + groups + ", " + step);
+            locals.put(target, instruction("add i32 " + locals.get(target) + ", " + delta));
         });
-        return true;
+        String covered = group == 1 ? count : instruction("and i32 " + count + ", " + (-group));
+        locals.put(id, instruction("add i32 " + start + ", " + covered));
+        return group;
+    }
+
+    // Every d consecutive integers contain exactly one multiple of d,
+    // including intervals that cross zero. Other residues need signed rules.
+    private Update periodicDelta(Splc.IfStatementContext branch, String counter, int factor) {
+        var test = branch.expression();
+        if (test.EQ() == null && test.NEQ() == null) return null;
+        var mod = test.expression(0);
+        if (mod.MOD() == null || !simpleName(mod.expression(0))
+                || !counter.equals(mod.expression(0).getText())
+                || !Integer.valueOf(0).equals(tryFoldConstant(test.expression(1)))) return null;
+        Integer d = tryFoldConstant(mod.expression(1));
+        if (d == null || d <= 0 || factor % d != 0) return null;
+        if (branch.block(0).statement().size() != 1) return null;
+        Update yes = update(branch.block(0).statement(0));
+        if (yes == null) return null;
+        int other = 0;
+        if (branch.ELSE() != null) {
+            if (branch.block(1).statement().size() != 1) return null;
+            Update no = update(branch.block(1).statement(0));
+            if (no == null || !yes.name().equals(no.name())) return null;
+            other = no.step();
+        }
+        int hits = test.EQ() != null ? factor / d : factor - factor / d;
+        return new Update(yes.name(), hits * yes.step() + (factor - hits) * other);
     }
 
     @Override public Void visitStructDef(Splc.StructDefContext ctx) {
