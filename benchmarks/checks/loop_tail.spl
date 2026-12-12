@@ -1,0 +1,31 @@
+int main0() {
+    int i = read();
+    int end = read();
+    int sum = 0;
+    while (i < end) {
+        sum = sum + i % 3 + i % 17;
+        i = i + 1;
+    }
+    write(i);
+    write(sum);
+    i = 0;
+    sum = 0;
+    while (i < end && i < 31) {
+        if (i % 2 == 0) {
+            sum = sum + 2;
+        } else {
+            sum = sum - 1;
+        }
+        i = i + 1;
+    }
+    write(sum);
+    int limit = i;
+    i = 0;
+    sum = 0;
+    while (i < limit) {
+        sum = sum + i % 3 + i % 17;
+        i = i + 1;
+    }
+    write(sum);
+    return 0;
+}

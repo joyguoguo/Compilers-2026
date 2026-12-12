@@ -1,0 +1,15 @@
+int main0() {
+    int x = read();
+    write(x / 1);
+    write(x % 2);
+    write(x / 8);
+    write(x % 8);
+    write(x / 97);
+    write(x % 97);
+    write(x / 100003);
+    write(x % 100003);
+    write(x / 2147483647);
+    write(x % 2147483647);
+    write(x % 16 == 0);
+    return 0;
+}

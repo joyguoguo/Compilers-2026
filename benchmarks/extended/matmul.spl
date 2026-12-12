@@ -1,0 +1,37 @@
+int a[320][320];
+int b[320][320];
+
+int main0() {
+    int n = read();
+    int i = 0;
+    int j = 0;
+    int k = 0;
+    int dot = 0;
+    int checksum = 0;
+    while (i < n) {
+        j = 0;
+        while (j < n) {
+            a[i][j] = (i * 7 + j) % 11;
+            b[i][j] = (i + j * 5) % 13;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+        j = 0;
+        while (j < n) {
+            dot = 0;
+            k = 0;
+            while (k < n) {
+                dot = dot + a[i][k] * b[k][j];
+                k = k + 1;
+            }
+            checksum = (checksum + dot * (i + 1)) % 1000003;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    write(checksum);
+    return 0;
+}

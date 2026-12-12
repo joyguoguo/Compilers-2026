@@ -1,0 +1,24 @@
+int calls;
+
+int tick(int n) {
+    calls = calls + 1;
+    return n;
+}
+
+int main0() {
+    int x = read();
+    int y = read();
+    int a = 5;
+    int b = 7;
+    int flag = (x && (a = tick(y))) || (y && (b = tick(x)));
+    write(flag);
+    write(a);
+    write(b);
+    write(calls);
+    if (x) {
+        int a = 41;
+        b = b + a;
+    }
+    write(a + b);
+    return 0;
+}

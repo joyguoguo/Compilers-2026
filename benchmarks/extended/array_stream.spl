@@ -1,0 +1,27 @@
+int data[262144];
+
+int main0() {
+    int n = read();
+    int passes = read();
+    int round = 0;
+    int i = 0;
+    int total = 0;
+    int checksum = 0;
+    while (round < passes) {
+        i = 0;
+        while (i < n) {
+            data[i] = (i + round) % 251;
+            i = i + 1;
+        }
+        total = 0;
+        i = 0;
+        while (i < n) {
+            total = total + data[i];
+            i = i + 1;
+        }
+        checksum = (checksum + total) % 1000003;
+        round = round + 1;
+    }
+    write(checksum);
+    return 0;
+}
