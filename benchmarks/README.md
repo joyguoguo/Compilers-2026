@@ -27,6 +27,13 @@ Every execution, including warm-ups, must match the same expected stdout.
 Only native runs contribute to the CPU mean and median. Each speedup is the
 baseline CPU mean divided by the candidate mean.
 
+The local target is **2.3×** and the stretch goal is **3.5×** for the geometric
+mean of the original four speedups against `b7f2448`. After all four pass,
+`[GOAL]` and the JSON field `local_goal.status` report `below_target`,
+`target_met`, or `stretch_met`. Other baselines, custom manifests and modified
+fixtures receive `comparison_only`. Missing a speed target does not fail a
+correct run.
+
 Each run automatically saves a timestamped JSON file under `reports/bench/`
 on the machine running the script. It includes both revisions, uncommitted
 compiler changes, source and fixture hashes, machine, Clang, timing samples

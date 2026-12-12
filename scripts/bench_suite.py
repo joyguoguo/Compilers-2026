@@ -16,6 +16,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MANIFEST = ROOT / "benchmarks/manifest.json"
+TARGET_BASELINE = "b7f244814b95177edd24c4b4b16acd3da38770d8"
+TARGET_SPEEDUP = 2.3
+STRETCH_SPEEDUP = 3.5
 
 
 def run(argv, *, stdin=None, timeout=60, cwd=ROOT):
@@ -120,14 +124,35 @@ def measure(case, jars, work, args, antlr):
     return result
 
 
+def record_target(document, manifest, cases):
+    # A different compiler baseline or workload mix changes the meaning of the ratio.
+    goal = {"target": TARGET_SPEEDUP, "stretch": STRETCH_SPEEDUP, "status": "comparison_only"}
+    document["local_goal"] = goal
+    if document["baseline_commit"] != TARGET_BASELINE or manifest != DEFAULT_MANIFEST:
+        print("[GOAL] Comparison only (different baseline or manifest)")
+        return
+    fixtures = [case[k] for case in cases for k in ("source", "stdin", "stdout")]
+    if run(["git", "diff", "--name-only", TARGET_BASELINE, "--", manifest, *fixtures]):
+        print("[GOAL] Comparison only (workloads changed since baseline)")
+        return
+    speed = document["geometric_mean_speedup"]
+    if speed >= STRETCH_SPEEDUP:
+        goal["status"] = "stretch_met"
+    elif speed >= TARGET_SPEEDUP:
+        goal["status"] = "target_met"
+    else:
+        goal["status"] = "below_target"
+    print(f"[GOAL] {goal['status']} | target {TARGET_SPEEDUP:.1f}x | stretch {STRETCH_SPEEDUP:.1f}x")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=ROOT / "benchmarks/manifest.json")
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--antlr-jar", type=Path, default=Path(os.environ.get(
         "ANTLR_JAR", "/usr/local/share/antlr/antlr.jar")))
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--warmups", type=int, default=2)
-    parser.add_argument("--baseline", default="b7f2448", help="Git revision for paired CPU timing")
+    parser.add_argument("--baseline", default=TARGET_BASELINE, help="Git revision for paired CPU timing")
     parser.add_argument("--output", type=Path, help="write the report as JSON")
     parser.add_argument("--timeout", type=int, default=60)
     args = parser.parse_args()
@@ -187,6 +212,7 @@ def main():
         speed = statistics.geometric_mean(row["speedup"] for row in document["benchmarks"])
         document.update(status="passed", geometric_mean_speedup=speed)
         print(f"[SUMMARY] Geometric mean {speed:.4f}x (local only)")
+        record_target(document, manifest, cases)
     except Exception as exc:
         document.update(status="failed", error=str(exc))
         raise
