@@ -26,6 +26,14 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
     private int labelCount = 0;
     // Only global integers need a memory cache. Invalidate at calls and CFG edges.
     private final Map<String, String> blockValues = new LinkedHashMap<>();
+    // In a proven unit-stride loop each unrolled copy uses base + offset.
+    // The wide guard proves these indices do not wrap at the signed i32 limit.
+    private record Lane(String base, int offset, boolean nonnegative) {}
+    private final Map<String, Lane> lanes = new LinkedHashMap<>();
+    private record ArrayBase(String type, String pointer, String index) {}
+    private final Map<ArrayBase, String> firstElements = new LinkedHashMap<>();
+    private record ModKey(String index, int divisor) {}
+    private final Map<ModKey, String> firstRemainders = new LinkedHashMap<>();
     //用来追踪模块是否结束，防止return后继续生成代码
     private boolean currentBlockTerminated = false;
     private String currentLabel;
@@ -35,6 +43,8 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         currentLabel = label;
         currentBlockTerminated = false;
         blockValues.clear();
+        firstElements.clear();
+        firstRemainders.clear();
     }
     private String newLabel(String prefix){
         return (prefix + labelCount++);
@@ -101,9 +111,17 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         }
         String type = emitExpressionType(base);
         String index = emitValue(ctx.expression(1));
-        String result = "%v" + tempCount++;
-        emit(result + " = getelementptr " + type + ", ptr " + address + ", i32 0, i32 " + index);
-        return result;
+        Lane lane = lanes.get(index);
+        if (lane == null) {
+            return instruction("getelementptr " + type + ", ptr " + address + ", i32 0, i32 " + index);
+        }
+        // Reuse only address arithmetic. An intervening store may change the element.
+        ArrayBase key = new ArrayBase(type, address, lane.base());
+        String first = firstElements.computeIfAbsent(key, k ->
+                instruction("getelementptr " + k.type() + ", ptr " + k.pointer() + ", i32 0, i32 " + k.index()));
+        if (lane.offset() == 0) return first;
+        return instruction("getelementptr " + emitElementType(type) + ", ptr " + first
+                + ", i32 " + lane.offset());
     }
     private String emitAddress(String name) {
         for (Map<String, String> scope : scopes){
@@ -221,9 +239,30 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         }
         if (d <= 0) return instruction((remainder ? "srem" : "sdiv") + " i32 " + x + ", " + divisor);
         if (d == 1) return remainder ? "0" : x;
+        Lane lane = lanes.get(x);
+        if (remainder && lane != null && lane.nonnegative() && Integer.bitCount(d) != 1) {
+            ModKey key = new ModKey(lane.base(), d);
+            String first = firstRemainders.computeIfAbsent(key,
+                    k -> constantDivision(k.index(), k.divisor(), true, true));
+            int offset = lane.offset() % d;
+            if (offset == 0) return first;
+            // 0 <= first + offset < 2*d and first + offset <= base + lane.offset.
+            String sum = instruction("add i32 " + first + ", " + offset);
+            String wrap = instruction("icmp uge i32 " + sum + ", " + d);
+            String reduced = instruction("sub i32 " + sum + ", " + d);
+            return instruction("select i1 " + wrap + ", i32 " + reduced + ", i32 " + sum);
+        }
+        return constantDivision(x, d, remainder, lane != null && lane.nonnegative());
+    }
+
+    private String constantDivision(String x, int d, boolean remainder, boolean nonnegative) {
         String q;
         if (Integer.bitCount(d) == 1) {
             int bits = Integer.numberOfTrailingZeros(d);
+            if (nonnegative) {
+                return remainder ? instruction("and i32 " + x + ", " + (d - 1))
+                        : instruction("lshr i32 " + x + ", " + bits);
+            }
             String sign = instruction("ashr i32 " + x + ", 31");
             String bias = instruction("and i32 " + sign + ", " + (d - 1));
             String biased = instruction("add i32 " + x + ", " + bias);
@@ -235,8 +274,11 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
             String product = instruction("mul i64 " + wide + ", " + multiplier);
             String high = instruction("ashr i64 " + product + ", " + shift);
             String truncated = instruction("trunc i64 " + high + " to i32");
-            String correction = instruction("lshr i32 " + x + ", 31");
-            q = instruction("add i32 " + truncated + ", " + correction);
+            q = truncated;
+            if (!nonnegative) {
+                String correction = instruction("lshr i32 " + x + ", 31");
+                q = instruction("add i32 " + truncated + ", " + correction);
+            }
         }
         if (!remainder) return q;
         String multiple = instruction("mul i32 " + q + ", " + d);
@@ -669,12 +711,17 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
     }
 
     @Override public Void visitBlock(Splc.BlockContext ctx) {
+        emitBlock(ctx.statement());
+        return null;
+    }
+
+    private void emitBlock(List<Splc.StatementContext> statements) {
         if (!functionBody) {
             scopes.push(new LinkedHashMap<>());
             typeScopes.push(new LinkedHashMap<>());
         }
         functionBody = false;
-        for (Splc.StatementContext stmt : ctx.statement()) {
+        for (Splc.StatementContext stmt : statements) {
             if (currentBlockTerminated==true){
                 break;
             }
@@ -682,7 +729,6 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         }
         for (String id : scopes.pop().values()) locals.remove(id);
         typeScopes.pop();
-        return null;
     }
     @Override public Void visitReturnStatement(Splc.ReturnStatementContext ctx) {
         String value = emitValue(ctx.expression());
@@ -850,7 +896,11 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         Edge exit = edge();
         emit("br i1 " + condition + ", label %" + body + ", label %" + end);
         emitLabel(body);
-        for (int i = 0; i < factor; i++) visit(ctx.block());
+        if (factor == 1) {
+            visit(ctx.block());
+        } else {
+            emitUnrolledBody(ctx, start, factor);
+        }
         Edge back = jump(header);
 
         // Only now are the actual predecessor label and loop-carried values known.
@@ -865,6 +915,45 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         ir.insert(phiPosition, definitions);
         emitLabel(end);
         restore(exit);
+    }
+
+    private void emitUnrolledBody(Splc.WhileStatementContext ctx, Edge start, int factor) {
+        String id = emitAddress(ctx.expression().expression(0).getText());
+        String base = locals.get(id);
+        String initial = start.values().get(id);
+        boolean nonnegative = initial.matches("[0-9]{1,10}")
+                && Long.parseLong(initial) <= Integer.MAX_VALUE;
+        // unrollFactor proved the last statement is the unique i = i + 1.
+        // Materialize each index independently of the previous copy's update.
+        var statements = ctx.block().statement();
+        var body = statements.subList(0, statements.size() - 1);
+        if (!combineLocalSteps(body, factor)) {
+            for (int offset = 0; offset < factor; offset++) {
+                String index = offset == 0 ? base : instruction("add i32 " + base + ", " + offset);
+                locals.put(id, index);
+                lanes.put(index, new Lane(base, offset, nonnegative));
+                emitBlock(body);
+            }
+        }
+        locals.put(id, instruction("add i32 " + base + ", " + factor));
+        lanes.clear();
+    }
+
+    // When every statement is x = x +/- constant, no intermediate value is
+    // observable outside that update. Add the net delta using wrapping i32 math.
+    private boolean combineLocalSteps(List<Splc.StatementContext> body, int factor) {
+        Map<String, Integer> steps = new LinkedHashMap<>();
+        for (var statement : body) {
+            Update change = update(statement);
+            if (change == null) return false;
+            String id = emitAddress(change.name());
+            if (!locals.containsKey(id)) return false;
+            steps.merge(id, change.step() * factor, Integer::sum);
+        }
+        steps.forEach((id, step) -> {
+            if (step != 0) locals.put(id, instruction("add i32 " + locals.get(id) + ", " + step));
+        });
+        return true;
     }
 
     @Override public Void visitStructDef(Splc.StructDefContext ctx) {
