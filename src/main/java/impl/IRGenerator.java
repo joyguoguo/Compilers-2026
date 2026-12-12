@@ -24,6 +24,8 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
 
     private int tempCount = 0;
     private int labelCount = 0;
+    // Values known within the current basic block; never carried across CFG edges.
+    private final Map<String, String> blockValues = new LinkedHashMap<>();
     //用来追踪模块是否结束，防止return后继续生成代码
     private boolean currentBlockTerminated = false;
     private String currentLabel;
@@ -32,6 +34,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         emit(label + ":");
         currentLabel = label;
         currentBlockTerminated = false;
+        blockValues.clear();
     }
     private String newLabel(String prefix){
         return (prefix + labelCount++);
@@ -195,6 +198,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         if (functionName.equals("read")) {
             String result = "%v" + tempCount++;
             emit(result + " = call i32 @read()");
+            blockValues.clear();
             return result;
         }
 
@@ -203,7 +207,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
 
             String result = "%v" + tempCount++;
             emit(result + " = call i32 @write(i32 " + value + ")");
-
+            blockValues.clear();
             return result;
         }
 
@@ -233,6 +237,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
             argString += args.get(i);
         }
         emit(result + " = call i32 @" + functionName + "(" + argString + ")");
+        blockValues.clear();
         return result;
     }
 
@@ -377,6 +382,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
                 String value = emitValue(ctx.expression(1));
                 String type = emitType(name);
                 emit("store " + type + " "+ value + ", ptr "+ address);
+                if ("i32".equals(type)) blockValues.put(address, value);
                 return value;
             }
             if(ctx.expression(0).LBRACK() != null){
@@ -518,9 +524,14 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         else if(ctx.Identifier() != null && ctx.LPAREN() == null){
             String name = ctx.Identifier().getText();
             String address = emitAddress(name);
-            String result = "%v" + tempCount++;
             String type = emitType(name);
+            if ("i32".equals(type)) {
+                String cached = blockValues.get(address);
+                if (cached != null) return cached;
+            }
+            String result = "%v" + tempCount++;
             emit(result + " = load " + type + ", ptr " + address);
+            if ("i32".equals(type)) blockValues.put(address, result);
             return result;
         }
         if (ctx.LBRACK() != null) {
@@ -650,6 +661,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
                     scopes.peek().put(paramName, address);
                     typeScopes.peek().put(paramName, type);
                     emit("store " + type + " %arg" + argCount + ", ptr " + address);
+                    if ("i32".equals(type)) blockValues.put(address, "%arg" + argCount);
                 }
                 argCount++;
             }
@@ -694,6 +706,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
         if (ctx.expression() != null) {
             String value = emitValue(ctx.expression());
             emit("store " + type + " " + value + ", ptr " + address);
+            if ("i32".equals(type)) blockValues.put(address, value);
         }
         return null;
     }
