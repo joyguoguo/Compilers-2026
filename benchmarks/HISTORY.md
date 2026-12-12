@@ -93,3 +93,27 @@ OJ 加速比由平台按各自 C 参考程序计算，与本地比值分开记�
 ## 后续记录
 
 每次使用 `scripts/bench_suite.py` 在运行机器的 `reports/bench/` 留下独立 JSON，包括失败记录。汇总表随收到的实测结果更新。请保留输出中的版本号、基准版本及报告路径。
+
+## R05 - 2026-12-13 (Beijing time)
+
+Debian full-suite run, candidate `d0d6eb6652e0`, baseline `b7f244814b95`. Command: `python3 scripts/bench_suite.py --suite all --c-levels 0 1 2`. All 114 correctness inputs across 15 programs passed.
+
+| Program | Baseline mean (ms) | Candidate mean (ms) | Candidate median (ms) | Speedup vs Git baseline |
+|---|---:|---:|---:|---:|
+| loop_increment | 10.312 | 2.591 | 2.534 | 3.9802x |
+| array_fill_scan | 2.513 | 2.448 | 2.418 | 1.0265x |
+| loop_branch | 22.284 | 2.557 | 2.545 | 8.7158x |
+| public_sample | 10.623 | 7.340 | 7.416 | 1.4472x |
+| **Core geometric mean (4 programs)** | | | | **2.6793x** |
+| matmul | 72.841 | 50.514 | 50.267 | 1.4420x |
+| array_stream | 78.212 | 38.396 | 38.298 | 2.0370x |
+| fibonacci | 100.355 | 2.626 | 2.626 | 38.2117x |
+| grid_dp | 122.250 | 89.730 | 89.614 | 1.3624x |
+| sieve | 47.302 | 43.539 | 37.512 | 1.0864x |
+| polynomial | 98.906 | 59.612 | 59.731 | 1.6591x |
+| quicksort | 43.622 | 33.567 | 33.093 | 1.2996x |
+| **Extended geometric mean (7 programs)** | | | | **2.3167x** |
+
+Against standalone C references, extended geometric means were 2.1135x vs Clang `-O0`, 1.1637x vs `-O1`, and 1.1194x vs `-O2`. Fibonacci improved from 0.6254x vs `-O0` in R04 to 22.7902x in this run after recursive memoization. Its 2.626 ms runtime is below the suite's 5 ms noise threshold. Other noise flags: candidate `loop_increment` and `loop_branch` below 5 ms; both baseline and candidate `array_fill_scan` below 5 ms; CV above 5% for candidate `loop_increment`, baseline/candidate/Clang `-O0` matmul, and all sieve variants. Treat tiny-run speedups and noisy cases as indicative rather than precise.
+
+Report: `reports/bench/20261212T170934.026587Z.json` and matching CSV (Debian checkout; reports are not tracked here).
