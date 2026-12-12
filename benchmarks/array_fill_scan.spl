@@ -1,0 +1,16 @@
+int main() {
+    int a[4096];
+    int i = 0;
+    int total = 0;
+    while (i < 4096) {
+        a[i] = i % 17;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 4096) {
+        total = total + a[i];
+        i = i + 1;
+    }
+    write(total);
+    return 0;
+}

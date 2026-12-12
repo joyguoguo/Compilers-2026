@@ -342,6 +342,10 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
     }
 
     private String emitValue(Splc.ExpressionContext ctx) {
+        Integer folded = tryFoldConstant(ctx);
+        if (folded != null) {
+            return Integer.toString(folded);
+        }
         if (ctx.Identifier() != null && ctx.LPAREN() != null) {
             return emitFunctionCall(ctx);
         }
@@ -526,6 +530,54 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
             emit(result + " = load " + type + ", ptr " + address);
             return result;
         }
+        return null;
+    }
+
+    /**
+     * Fold only side-effect-free integer expressions whose value is known at
+     * compile time. Java int arithmetic has the same 32-bit wrapping behavior
+     * as the emitted LLVM add/sub/mul instructions (which carry no nsw flag).
+     * Division, remainder, and exponentiation are intentionally left untouched.
+     */
+    private Integer tryFoldConstant(Splc.ExpressionContext ctx) {
+        if (ctx.Number() != null) {
+            try {
+                return Integer.parseInt(ctx.Number().getText());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+
+        if (ctx.LPAREN() != null && ctx.Identifier() == null) {
+            return tryFoldConstant(ctx.expression(0));
+        }
+
+        int childCount = ctx.expression().size();
+        if (childCount == 1) {
+            Integer value = tryFoldConstant(ctx.expression(0));
+            if (value == null) return null;
+            if (ctx.PLUS() != null) return value;
+            if (ctx.MINUS() != null) return -value;
+            if (ctx.NOT() != null) return value == 0 ? 1 : 0;
+            return null;
+        }
+
+        if (childCount != 2) return null;
+        Integer left = tryFoldConstant(ctx.expression(0));
+        Integer right = tryFoldConstant(ctx.expression(1));
+        if (left == null || right == null) return null;
+
+        if (ctx.PLUS() != null) return left + right;
+        if (ctx.MINUS() != null) return left - right;
+        if (ctx.MUL() != null) return left * right;
+        if (ctx.LT() != null) return left < right ? 1 : 0;
+        if (ctx.LE() != null) return left <= right ? 1 : 0;
+        if (ctx.GT() != null) return left > right ? 1 : 0;
+        if (ctx.GE() != null) return left >= right ? 1 : 0;
+        if (ctx.EQ() != null) return left.intValue() == right.intValue() ? 1 : 0;
+        if (ctx.NEQ() != null) return left.intValue() != right.intValue() ? 1 : 0;
+        if (ctx.AND() != null) return left != 0 && right != 0 ? 1 : 0;
+        if (ctx.OR() != null) return left != 0 || right != 0 ? 1 : 0;
         return null;
     }
 

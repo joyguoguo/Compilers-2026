@@ -14,12 +14,13 @@ JAR_JVM_OPTS ?= -J-Xms16m -J-Xmx64m -J-XX:+UseSerialGC -J-XX:ActiveProcessorCoun
 SOURCE ?= examples/sample.spl
 STDIN ?= examples/sample.stdin
 PYTHON ?= python3
-.PHONY: help generate build clean test test-public check-data handin ir run
+.PHONY: help generate build clean test test-public check-data handin ir run bench
 .DEFAULT_GOAL := help
 help:
 	@echo 'CS323 Project 6 commands:'
 	@echo '  make build    Build target/project.jar'
 	@echo '  make test     Check the one public sample and report local native CPU time'
+	@echo '  make bench    Run the local SPL benchmark suite'
 	@echo '  make ir       Emit LLVM IR (SOURCE=...)'
 	@echo '  make run      Execute SPL (SOURCE=... STDIN=...)'
 	@echo '  make handin   Create submission.zip'
@@ -46,6 +47,8 @@ check-data:
 test: build check-data
 	ANTLR_JAR="$(ANTLR_JAR)" JAVA="$(JAVA)" $(PYTHON) scripts/local_test.py
 test-public: test
+bench:
+	$(PYTHON) scripts/bench_suite.py --antlr-jar "$(ANTLR_JAR)"
 ir: build
 	$(JAVA) -Xmx128m -cp "target/project.jar:$(ANTLR_JAR)" Main --emit-ir "$(SOURCE)"
 run: build

@@ -1,0 +1,11 @@
+int main() {
+    int n = read();
+    int i = 0;
+    int total = 0;
+    while (i < n) {
+        total = total + 1;
+        i = i + 1;
+    }
+    write(total);
+    return 0;
+}

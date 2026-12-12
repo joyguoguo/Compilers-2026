@@ -1,0 +1,28 @@
+{
+  "benchmarks": [
+    {
+      "name": "loop_increment",
+      "source": "benchmarks/loop_increment.spl",
+      "stdin": "benchmarks/loop_increment.stdin",
+      "stdout": "benchmarks/loop_increment.stdout"
+    },
+    {
+      "name": "array_fill_scan",
+      "source": "benchmarks/array_fill_scan.spl",
+      "stdin": "benchmarks/array_fill_scan.stdin",
+      "stdout": "benchmarks/array_fill_scan.stdout"
+    },
+    {
+      "name": "loop_branch",
+      "source": "benchmarks/loop_branch.spl",
+      "stdin": "benchmarks/loop_branch.stdin",
+      "stdout": "benchmarks/loop_branch.stdout"
+    },
+    {
+      "name": "public_sample",
+      "source": "examples/sample.spl",
+      "stdin": "examples/sample.stdin",
+      "stdout": "examples/sample.stdout"
+    }
+  ]
+}
