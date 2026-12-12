@@ -1,4 +1,4 @@
-int main() {
+int main0() {
     int n = read();
     int i = 0;
     int total = 0;
