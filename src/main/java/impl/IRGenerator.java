@@ -857,9 +857,7 @@ public class IRGenerator extends SplcBaseVisitor<Void> {
             if (!locals.containsKey(emitAddress(name)) || facts.writes.containsKey(name)
                     || facts.declared.contains(name)) return 1;
         } else if (tryFoldConstant(bound) == null) return 1;
-        // Keep modestly sized counted loops in larger groups to reduce the
-        // loop-control cost in tight arithmetic workloads such as the sample.
-        return facts.cost <= 24 ? 16 : 8;
+        return facts.cost <= 24 ? 8 : 4;
     }
 
     @Override public Void visitWhileStatement(Splc.WhileStatementContext ctx) {
