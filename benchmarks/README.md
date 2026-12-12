@@ -17,14 +17,22 @@ python3 scripts/bench_suite.py \
   --rounds 10 --warmups 2
 ```
 
-The runner builds the compiler once, emits one IR module per workload, verifies
-each module with `opt-19`, compiles it with `clang-19 -O0`, checks stdout against
-the fixture, and reports CPU-time mean and median. Compilation and verifier time
-are excluded from workload timings. Results are machine-local; compare revisions
-on the same otherwise-idle machine with the same toolchain and arguments.
+Run the Python entry point directly so the course Makefile stays unmodified.
+The runner builds the working compiler and the compiler at `b7f2448` (the first
+OJ package revision) in separate directories with the same framework. Override
+the reference with `--baseline a29e2fc` or another locally available Git commit.
+Each IR module goes through `opt-19 -passes=verify` and `clang-19 -O0`. Both
+executables run on one allowed CPU, alternating their order each round.
+Every execution, including warm-ups, must match the same expected stdout.
+Only native runs contribute to the CPU mean and median. Each speedup is the
+baseline CPU mean divided by the candidate mean.
 
-To compare revisions, record a JSON report before and after a change. Keep the
-compiler commit, tool versions, machine, and runner arguments with the reports.
+Each run automatically saves a timestamped JSON file under `reports/bench/`
+on the machine running the script. It includes both revisions, uncommitted
+compiler changes, source and fixture hashes, machine, Clang, timing samples
+and speedups. Failures during build or measurement also save a partial report.
+`--output reports/latest.json` optionally writes a second copy.
+See [HISTORY.md](HISTORY.md) for recorded local and OJ summaries.
 Correct output is required for every timed run. Do not tune behavior to these
 fixtures; optimizations must preserve the official SPL semantics for arbitrary
 valid programs.
